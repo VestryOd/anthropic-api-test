@@ -1,66 +1,89 @@
-import Image from "next/image";
-import styles from "./page.module.css";
+"use client";
+
+import { useState, useRef } from "react";
+import { ChatMessage } from "@/types/chat";
 
 export default function Home() {
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [input, setInput] = useState("");
+  const [streamingContent, setStreamingContent] = useState("");
+  const [isStreaming, setIsStreaming] = useState(false);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  async function sendMessage() {
+    if (!input.trim() || isStreaming) return;
+
+    const userMessage: ChatMessage = { role: "user", content: input };
+    const nextMessages = [...messages, userMessage];
+
+    setMessages(nextMessages);
+    setInput("");
+    setIsStreaming(true);
+    setStreamingContent("");
+    let accumulated = "";
+
+    try {
+      const res = await fetch('/api/chat', {
+        method: "POST",
+        body: JSON.stringify({ messages: nextMessages }),
+      })
+
+      if (!res.ok) {
+        throw new Error(`Response status: ${res.status}`);
+      }
+
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = decoder.decode(value, { stream: true });
+        setStreamingContent(prev => prev + chunk);
+        accumulated += chunk;
+      }
+
+      // reset buffer
+      decoder.decode();
+      
+      setMessages((prev) => [...prev, { role: "assistant", content: accumulated }]);
+      setStreamingContent("");
+    } finally {
+      setIsStreaming(false);
+    }
+  }
+
   return (
-    <div className={styles.page}>
-      <main className={styles.main}>
-        <Image
-          className={styles.logo}
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className={styles.intro}>
-          <h1>To get started, edit the page.tsx file.</h1>
-          <p>
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className={styles.ctas}>
-          <a
-            className={styles.primary}
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className={styles.logo}
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className={styles.secondary}
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+    <main style={{ maxWidth: 700, margin: "40px auto", padding: "0 16px", fontFamily: "monospace" }}>
+      <h1 style={{ fontSize: 18, marginBottom: 24 }}>AI Interviewer</h1>
+
+      <div style={{ minHeight: 300, marginBottom: 16 }}>
+        {messages.map((msg, i) => (
+          <div key={i} style={{ marginBottom: 12 }}>
+            <strong>{msg.role === "user" ? "You" : "Interviewer"}:</strong>{" "}
+            {msg.content}
+          </div>
+        ))}
+        {isStreaming && (
+          <div style={{ marginBottom: 12 }}>
+            <strong>Interviewer:</strong> {streamingContent}
+            <span>▋</span>
+          </div>
+        )}
+      </div>
+
+      <textarea
+        ref={inputRef}
+        value={input}
+        onChange={(e) => setInput(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); } }}
+        placeholder="Enter a topic to start (e.g. 'Node.js event loop')"
+        style={{ width: "100%", height: 80, marginBottom: 8, padding: 8, boxSizing: "border-box" }}
+        disabled={isStreaming}
+      />
+      <button onClick={sendMessage} disabled={isStreaming}>
+        {isStreaming ? "Thinking..." : "Send"}
+      </button>
+    </main>
   );
 }

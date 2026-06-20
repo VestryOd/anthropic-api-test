@@ -1,24 +1,30 @@
-import {ChatMessage, ChatResponse} from "@/types/chat";
+import { ChatMessage } from "@/types/chat";
 import { anthropic, MODEL, SYSTEM_PROMPT } from "@/lib/anthropic";
 
 export async function POST(req: Request) {
+  const encoder = new TextEncoder()
   const body = await req.json();
   const messages: ChatMessage[] = body.messages;
-  const response = await anthropic.messages.create({
+  const responseStream = anthropic.messages.stream({
     max_tokens: 1024,
     model: MODEL,
     system: SYSTEM_PROMPT,
     messages,
   });
 
-  const block = response.content[0];
-  if (block.type !== "text") {
-    throw new Error(`Unexpected block type: ${block.type}`);
-  }
+  const stream = new ReadableStream({
+    async start(controller) {
+      for await (const event of responseStream) {
+        if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
+          controller.enqueue(encoder.encode(event.delta.text));
+        }
+      }
 
-  const chatResponse: ChatResponse = {
-    message: { role: "assistant", content: block.text },
-  };
+      controller.close()
+    },
+  })
 
-  return Response.json(chatResponse)
+  return new Response(stream, {
+    headers: { "Content-Type": "text/event-stream" }
+  });
 }
