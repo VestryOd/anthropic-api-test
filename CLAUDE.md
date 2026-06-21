@@ -5,20 +5,22 @@
 - **История диалога** — хранится на клиенте, полный массив летит с каждым запросом к API route. Сервер stateless. Причина: нет смысла хранить эфемерный чат-стейт на сервере без Redis/DB.
 - **Runtime** — Node.js (не Edge), нужен для Anthropic SDK.
 - **Модель** — через `ANTHROPIC_MODEL` env. Dev: `claude-haiku-4-5`, demo: `claude-sonnet-4-5`.
-- **Streaming** — `ReadableStream` с `TextEncoder` в route handler; фронт читает через `fetch` + `getReader()` + `TextDecoder({ stream: true })`. Не используем `EventSource` — он только GET без тела.
-- **Tool use** — agentic loop: `while (stop_reason === "tool_use")` накапливает историю и делает повторные запросы. Инструменты выполняются локально, результаты возвращаются как `role: "user"` с `tool_result` блоками. Streaming временно отключён на время фазы tool use.
+- **Streaming** — `ReadableStream` с `TextEncoder` в route handler; фронт читает через `fetch` + `getReader()` + `TextDecoder({ stream: true })`. Не используем `EventSource` — он только GET без тела. Временно отключён для tool use фазы.
+- **Tool use** — agentic loop: `while (stop_reason === "tool_use")` накапливает историю и делает повторные запросы. Инструменты выполняются локально, результаты возвращаются как `role: "user"` с `tool_result` блоками.
+- **Rate limiting** — in-memory Map по IP, 20 req/min. Для production нужен Redis.
+- **Error handling** — `APIError` из SDK перехватывается, статус пробрасывается в HTTP-ответ через `Response.json(body, { status })`.
 
 ## План
 
 - [x] **Фаза 1** — Messages API и первый запрос
 - [x] **Фаза 2** — Streaming (SSE)
 - [x] **Фаза 3** — Tool Use
-- [ ] **Фаза 4** — Ошибки и безопасность
-- [ ] **Фаза 5** — Финал, cheat sheet, Q&A
+- [x] **Фаза 4** — Ошибки и безопасность
+- [x] **Фаза 5** — Финал, cheat sheet, Q&A
 
 ## Где остановились
 
-Фаза 3 закрыта. Следующее: Фаза 4 — ошибки и безопасность.
+Все фазы закрыты. Финальные материалы — в README.md проекта.
 
 ## Банк вопросов
 
@@ -31,23 +33,28 @@
 **Фаза 2:**
 - Зачем стриминг? → UX: time-to-first-token; пользователь видит ответ сразу, не ждёт полной генерации.
 - Почему не EventSource? → Только GET, нельзя передать тело с историей.
-- Что такое backpressure? → Producer быстрее consumer; без контроля теряются данные. `pull()` vs `start()` в ReadableStream.
-- Зачем `TextDecoder({ stream: true })`? → Многобайтовые символы могут рваться на границе чанков; `stream: true` буферизует незавершённые последовательности.
-- Stale closure в React при стриминге → накапливать в локальной переменной, не читать стейт в замыкании.
+- Что такое backpressure? → Producer быстрее consumer; без контроля теряются данные.
+- Зачем `TextDecoder({ stream: true })`? → Многобайтовые символы могут рваться на границе чанков.
+- Stale closure в React при стриминге → накапливать в локальной переменной.
 
 **Фаза 3:**
-- Объясните полный цикл tool use. → Модель возвращает `stop_reason: "tool_use"` + `tool_use` блоки → ты выполняешь локально → возвращаешь `tool_result` как `role: "user"` → модель даёт финальный ответ.
-- Кто выполняет инструмент — Anthropic или ты? → Всегда ты. Anthropic только возвращает намерение (имя + аргументы). Ты исполняешь, возвращаешь результат.
-- Зачем `tool_use_id` в `tool_result`? → Корреляция: модель может вызвать несколько инструментов, id связывает результат с конкретным вызовом.
-- Откуда берутся значения в `input` (score, comment)? → Модель сама решает исходя из контекста диалога и `input_schema`.
-- Почему `tool_result` отправляется с `role: "user"`? → Так устроен протокол Anthropic: только два участника диалога — `user` и `assistant`.
-- Зачем Promise.all при выполнении инструментов? → Если инструменты асинхронные (БД, внешний API) — параллельный запуск экономит время. При синхронных in-memory — не нужен.
+- Объясните полный цикл tool use. → stop_reason: "tool_use" → executeTool локально → tool_result → финальный ответ.
+- Кто выполняет инструмент — Anthropic или ты? → Всегда ты. Anthropic только возвращает намерение.
+- Зачем `tool_use_id`? → Корреляция результата с конкретным вызовом.
+- Откуда берутся значения в `input`? → Модель решает сама, исходя из контекста и input_schema.
+- Почему `tool_result` с `role: "user"`? → Протокол Anthropic: только user и assistant.
+
+**Фаза 4:**
+- Почему in-memory rate limiter не для production? → Каждый инстанс своя Map; 3 инстанса = 3× лимит.
+- Когда SDK не поможет с ретраем? → 400, 401 — не временные ошибки, ретрай бесполезен.
+- Разница между статусом в теле и HTTP-статусом? → `Response.json(body, { status })` — второй аргумент это HTTP-статус; тело — это просто данные.
 
 ## Грабли
 
 - `create-next-app` не работает в non-empty директории — создавать во временной папке, потом rsync.
-- Pages Router vs App Router: разные контракты для API routes. App Router — именованные экспорты (`POST`, `GET`), стандартные `Request`/`Response`.
-- `.env*` в gitignore блокирует и `.env.local.example` — нужно точнее: `.env*.local`, `.env.production`. `.env` (без суффикса) нужно добавлять отдельно.
+- Pages Router vs App Router: разные контракты для API routes.
+- `.env` (без суффикса) нужно добавлять в gitignore отдельно от `.env*.local`.
 - `.idea/` нужно добавлять в gitignore до первого коммита.
-- Spending limit на аккаунте Anthropic — отдельно от rate limit. При исчерпании возвращает 400, не 429.
+- Spending limit на аккаунте Anthropic — отдельно от rate limit, возвращает 400, не 429.
 - Переменная окружения в шелле имеет наивысший приоритет над всеми `.env`-файлами Next.js.
+- `Response.json(body)` без второго аргумента всегда HTTP 200 — статус ошибки нужно передавать явно.
