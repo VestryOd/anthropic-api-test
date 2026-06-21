@@ -6,50 +6,32 @@ import { ChatMessage } from "@/types/chat";
 export default function Home() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
-  const [streamingContent, setStreamingContent] = useState("");
-  const [isStreaming, setIsStreaming] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   async function sendMessage() {
-    if (!input.trim() || isStreaming) return;
+    if (!input.trim() || isLoading) return;
 
     const userMessage: ChatMessage = { role: "user", content: input };
     const nextMessages = [...messages, userMessage];
 
     setMessages(nextMessages);
     setInput("");
-    setIsStreaming(true);
-    setStreamingContent("");
-    let accumulated = "";
+    setIsLoading(true);
 
     try {
       const res = await fetch('/api/chat', {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ messages: nextMessages }),
-      })
+      });
 
-      if (!res.ok) {
-        throw new Error(`Response status: ${res.status}`);
-      }
+      if (!res.ok) throw new Error(`Response status: ${res.status}`);
 
-      const reader = res.body!.getReader();
-      const decoder = new TextDecoder();
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        const chunk = decoder.decode(value, { stream: true });
-        setStreamingContent(prev => prev + chunk);
-        accumulated += chunk;
-      }
-
-      // reset buffer
-      decoder.decode();
-      
-      setMessages((prev) => [...prev, { role: "assistant", content: accumulated }]);
-      setStreamingContent("");
+      const data = await res.json();
+      setMessages((prev) => [...prev, data.message]);
     } finally {
-      setIsStreaming(false);
+      setIsLoading(false);
     }
   }
 
@@ -64,10 +46,9 @@ export default function Home() {
             {msg.content}
           </div>
         ))}
-        {isStreaming && (
-          <div style={{ marginBottom: 12 }}>
-            <strong>Interviewer:</strong> {streamingContent}
-            <span>▋</span>
+        {isLoading && (
+          <div style={{ marginBottom: 12, color: "#999" }}>
+            Interviewer is thinking...
           </div>
         )}
       </div>
@@ -79,10 +60,10 @@ export default function Home() {
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); } }}
         placeholder="Enter a topic to start (e.g. 'Node.js event loop')"
         style={{ width: "100%", height: 80, marginBottom: 8, padding: 8, boxSizing: "border-box" }}
-        disabled={isStreaming}
+        disabled={isLoading}
       />
-      <button onClick={sendMessage} disabled={isStreaming}>
-        {isStreaming ? "Thinking..." : "Send"}
+      <button onClick={sendMessage} disabled={isLoading}>
+        {isLoading ? "Thinking..." : "Send"}
       </button>
     </main>
   );
