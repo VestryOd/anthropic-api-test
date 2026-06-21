@@ -92,3 +92,17 @@ return Response.json({ status: err.status, message: err.message });
 | Без streaming при tool use | Буферизация tool_use блоков, стриминг финала |
 | `coveredTopics` — глобальный объект | Привязка к сессии пользователя |
 | Нет аутентификации | JWT / NextAuth |
+
+---
+
+## Что осталось за бортом — для самостоятельного изучения
+
+- **Prompt caching** — `cache_control: { type: "ephemeral" }` на system prompt; экономия до 90% токенов
+- **Batches API** — асинхронная обработка множества запросов со скидкой 50%; для оффлайн задач
+- **Extended thinking** — `thinking: { type: "enabled" }` для сложных задач; возвращает `ThinkingBlock`
+- **Vision input** — передача изображений в `content` как `image` блоки (base64 или URL)
+- **Token counting** — `anthropic.messages.countTokens()` до отправки запроса; для оценки стоимости
+- **Streaming + tool use** — накопление `input_json_delta` в буфере; стриминг финального ответа
+- **Observability** — LangSmith, Langfuse, Helicone; трейсинг запросов, latency, cost per conversation
+- **Evals** — как тестировать LLM-поведение; PromptFoo, кастомные наборы тест-кейсов
+- **Fine-tuning** — когда имеет смысл vs prompt engineering; Anthropic пока не открыл публично
